@@ -1128,7 +1128,7 @@ def plot_combined_analysis_plus(loss_histories_list, models_dict, threshold=0.5,
     ax1.set_yscale("log")
     ax1.set_title("(a) Model Training Loss Comparison", fontsize=13)
     ax1.legend(fontsize=8)
-    ax1.grid(alpha=0.3)
+    ax1.margins(x=0)
 
     x_vals = torch.linspace(x_min, x_max, n_x).reshape(-1, 1)
     t_vals_list = np.linspace(t_min + 0.01, t_max, n_times)

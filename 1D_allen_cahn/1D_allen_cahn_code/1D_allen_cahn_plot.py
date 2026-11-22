@@ -917,7 +917,7 @@ def plot_comparison_group_plus(loss_histories_list, solution_results_list, test_
     ax1.set_yscale("log")
     ax1.set_title("(a) Model Training Loss Comparison", fontsize=14)
     ax1.legend(fontsize=10, loc='upper right')
-    ax1.grid(True, alpha=0.3)
+    ax1.margins(x=0)
 
     error_flat = cgmpinn_result["pointwise_error"]
     x_test_flat, t_test_flat = test_data
