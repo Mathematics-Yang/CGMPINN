@@ -20,7 +20,7 @@ CGMPINN uses Gaussian mixture modeling to estimate the spatially varying difficu
 
 ## Abstract
 
-Physics-informed neural networks (PINNs) solve partial differential equations (PDEs) by minimizing residuals at collocation points, but treating all residuals uniformly often leads to slow or inaccurate training when the solution contains steep layers, moving fronts, sharpening interfaces, or long-time transport. We propose the curriculum-guided Gaussian mixture PINN (CGMPINN), which periodically fits a one-dimensional Gaussian mixture model (GMM) to the values of the PDE residuals and maps the resulting residual-space clusters back to the collocation points as loss weights. Each mixture component receives a difficulty score, given by its conditional mean squared residual, and a precision factor; a single curriculum parameter shifts the emphasis from easy, concentrated clusters to hard ones. Because the weights are shared within components and normalized to unit mean, they admit explicit two-sided bounds. We establish the uniform comparability of the weighted and standard PDE losses together with a near-optimality guarantee, an $O(1/K)$ bound on the gradient norm of the resulting time-varying objective, and a Rademacher-complexity generalization bound with an explicit weighting-induced bias. On eight benchmarks, ranging from elliptic and parabolic problems to an Allen–Cahn equation with sharpening interfaces and a long-time advection problem, CGMPINN attains the lowest mean relative $L_2$ error over five independent runs among six compared methods, reducing it by 55%–98% relative to the standard PINN at a comparable training time. Ablation, hyperparameter-sensitivity, and resampling studies further examine the role of each component.
+Physics-informed neural networks (PINNs) solve partial differential equations (PDEs) by minimizing residuals at collocation points, but treating all residuals uniformly often leads to slow or inaccurate training when the solution contains steep layers, moving fronts, sharpening interfaces, or long-time transport. We propose the curriculum-guided Gaussian mixture PINN (CGMPINN), which periodically fits a one-dimensional Gaussian mixture model (GMM) to the values of the PDE residuals and maps the resulting residual-space clusters back to the collocation points as loss weights. Each mixture component receives a difficulty score, given by its conditional mean squared residual, and a precision factor; a single curriculum parameter shifts the emphasis from easy, concentrated clusters to hard ones. Because the weights are shared within components and normalized to unit mean, they admit explicit two-sided bounds. We establish the uniform comparability of the weighted and standard PDE losses together with a near-optimality guarantee, an $O(1/K)$ bound on the gradient norm of the resulting time-varying objective, and a Rademacher-complexity generalization bound with an explicit weighting-induced bias. On nine benchmarks, ranging from elliptic problems in up to three dimensions and parabolic problems to an Allen–Cahn equation with sharpening interfaces and a long-time advection problem, CGMPINN attains the lowest mean relative $L_2$ error over five independent runs among all compared methods, reducing it by 53%–98% relative to the standard PINN at a comparable training time. Ablation, hyperparameter-sensitivity, and resampling studies further examine the role of each component.
 
 ## Highlights
 
@@ -28,7 +28,7 @@ Physics-informed neural networks (PINNs) solve partial differential equations (P
 - Dynamic easy-to-hard curriculum training controlled by a smooth curriculum parameter.
 - Precision-based modulation that emphasizes concentrated residual clusters early in training.
 - Compatibility with adaptive loss balancing.
-- Experiments on eight benchmark PDEs covering elliptic, parabolic, hyperbolic, advection-dominated, and nonlinear reaction-diffusion problems, including an Allen–Cahn equation and a long-horizon advection equation.
+- Experiments on nine benchmark PDEs covering elliptic, parabolic, hyperbolic, advection-dominated, and nonlinear reaction-diffusion problems, including an Allen–Cahn equation and a long-horizon advection equation.
 
 ## Repository Structure
 
@@ -40,6 +40,9 @@ CGMPINN/
 |-- 2D_poisson/
 |   |-- 2D_poisson_code/
 |   `-- 2D_poisson_parameter/
+|-- 3D_poisson/
+|   |-- 3D_poisson_code/
+|   `-- 3D_poisson_parameter/
 |-- 1D_heat/
 |   |-- 1D_heat_code/
 |   `-- 1D_heat_parameter/
@@ -69,12 +72,15 @@ Each `*_code` directory contains training and plotting scripts for CGMPINN and b
 | --- | --- | --- |
 | 1D Poisson | Elliptic | `1D_poisson/` |
 | 2D Poisson | Elliptic | `2D_poisson/` |
+| 3D Poisson | Elliptic | `3D_poisson/` |
 | 1D Heat | Parabolic | `1D_heat/` |
 | 1D Wave | Hyperbolic | `1D_wave/` |
 | 1D Advection-Diffusion | Advection-dominated | `1D_advection_diffusion/` |
 | 1D Fisher-KPP | Nonlinear reaction-diffusion | `1D_fisher_kpp/` |
 | 1D Allen-Cahn | Nonlinear reaction-diffusion with sharpening interfaces | `1D_allen_cahn/` |
 | 1D Long-Horizon Advection | Pure advection over a long time horizon | `1D_advection_long/` |
+
+The 3D Poisson benchmark is posed on the unit cube. All eight methods use 8,000 interior points, 400 boundary points per face, and a $41^3$ test grid on the unit cube. Run `3D_poisson/3D_poisson_code/3D_poisson_plot.py` to plot the solution and absolute error on the central plane and the RMS error across planes in each coordinate direction.
 
 ## Methods Included
 
@@ -84,8 +90,10 @@ The repository contains implementations of:
 - `PINN`: standard physics-informed neural network.
 - `gPINN`: gradient-enhanced PINN.
 - `lbPINN`: loss-balanced PINN.
-- `LNN-PINN`: locally adaptive neural network PINN.
-- `STAR-PINN`: self-training adaptive residual PINN.
+- `LNN-PINN`: PINN with liquid residual blocks.
+- `STAR-PINN`: stacked adaptive residual PINN.
+- `SA-PINN`: self-adaptive PINN with trainable pointwise weights.
+- `SelectNet`: self-paced PINN with an auxiliary selection network.
 - `ablation`: ablation variants of CGMPINN (GMMPINN, CLPINN, and CGMPINN without the precision factor).
 
 ## Installation
@@ -127,6 +135,14 @@ python 1D_poisson_CGMPINN.py
 python 1D_poisson_plot.py
 ```
 
+SA-PINN and SelectNet are run in the same way, for example:
+
+```bash
+cd 3D_poisson/3D_poisson_code
+python 3D_poisson_SA_PINN.py
+python 3D_poisson_SelectNet.py
+```
+
 ## Pretrained Parameters
 
 Saved model parameters are provided in the corresponding `*_parameter` directories. For example:
@@ -136,6 +152,15 @@ Saved model parameters are provided in the corresponding `*_parameter` directori
 |-- 1D_heat_tanh_adam2lbfgs_cgmpinn.pth
 |-- 1D_heat_tanh_adam2lbfgs_pinn.pth
 |-- 1D_heat_tanh_adam2lbfgs_gpinn.pth
+`-- ...
+```
+
+The SA-PINN and SelectNet parameters follow the same naming, for example:
+
+```text
+3D_poisson/3D_poisson_parameter/
+|-- 3D_poisson_tanh_adam2lbfgs_sa_pinn.pth
+|-- 3D_poisson_tanh_adam2lbfgs_selectnet.pth
 `-- ...
 ```
 
@@ -153,10 +178,12 @@ The `results/` directory contains summary tables (mean and sample standard devia
 
 | File | Content |
 | --- | --- |
-| `main_comparison.csv` | All methods on the eight benchmarks; `cpu_time_s` is the CPU training time of the run whose parameters are provided in `*_parameter` |
-| `ablation.csv` | GMMPINN, CLPINN, CGMPINN without the precision factor, and CGMPINN on the eight benchmarks |
+| `main_comparison.csv` | 58 method and benchmark combinations across nine problems, five runs each. The representative training time is in `cpu_time_s`. |
+| `ablation.csv` | GMMPINN, CLPINN, CGMPINN without the precision factor, and CGMPINN across nine benchmarks, 36 combinations with five runs each. |
 | `sensitivity.csv` | One-at-a-time sensitivity of CGMPINN to `G`, `k_upd`, `beta`, and `c_sat` on 1D Poisson and 1D Heat |
 | `resampling.csv` | Fixed versus resampled interior collocation points on 1D Poisson, 1D Advection-Diffusion, and 1D Fisher-KPP |
+
+The SA-PINN and SelectNet models of 1D Allen–Cahn and the main 3D Poisson models store the loss every 100 steps; the plotting scripts draw the loss curves of all methods at these iterations. Run `3D_poisson/3D_poisson_code/3D_poisson_ablation.py` to plot the supplied 3D Poisson ablation models.
 
 Columns: `rel_e2` (relative $L_2$ error), `e2` ($L_2$ error), `e_inf` (maximum absolute error), and `e_loss` (final value of each method's own training objective; not comparable across methods with different loss weightings).
 

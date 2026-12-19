@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import numpy as np
 import os
-import sys
 import torch
 import torch.nn as nn
 import torch.optim as optim
@@ -44,14 +43,6 @@ plt.rcParams.update({
     'savefig.bbox': 'tight'
 })
 
-# Shared Allen-Cahn helpers (exact solution, source term, initial condition, periodic embedding)
-if SCRIPT_DIR not in sys.path:
-    sys.path.insert(0, SCRIPT_DIR)
-from allen_cahn_utils import (  # noqa: E402
-    allen_cahn_source, allen_cahn_initial_condition, periodic_embedding, reference_test_data,
-    reference_exact_solution, reference_grid_shape, KAPPA0,
-)
-
 torch.manual_seed(1224)
 np.random.seed(1224)
 
@@ -60,6 +51,69 @@ D = 1e-4         # Diffusion coefficient
 REACTION = 1.0   # Reaction coefficient
 SPACE_DOMAIN = (-1.0, 1.0)  # Spatial domain [-1, 1] (periodic)
 TIME_DOMAIN = (0.0, 1.0)    # Temporal domain [0, 1]
+
+KAPPA0 = 1.0        # interface sharpness at t = 0
+KAPPA1 = 10.0       # interface sharpness at t = 1
+N_X, N_T = 512, 201  # test grid
+
+
+def kappa(t):
+    return KAPPA0 + (KAPPA1 - KAPPA0) * t
+
+
+def allen_cahn_exact(x, t):
+    """Exact solution u(x, t); works for torch tensors and numpy arrays."""
+    if isinstance(x, torch.Tensor):
+        return torch.tanh(kappa(t) * torch.cos(np.pi * x))
+    return np.tanh(kappa(t) * np.cos(np.pi * x))
+
+
+def allen_cahn_source(x: torch.Tensor, t: torch.Tensor) -> torch.Tensor:
+    """Source term f = u_t - D u_xx + u^3 - u of the exact solution (closed form, differentiable)."""
+    c = torch.cos(np.pi * x)
+    s = torch.sin(np.pi * x)
+    k = kappa(t)
+    u = torch.tanh(k * c)
+    sech2 = 1.0 - u ** 2
+    u_t = sech2 * (KAPPA1 - KAPPA0) * c
+    u_xx = -np.pi ** 2 * k * sech2 * (2.0 * k * u * s ** 2 + c)
+    return u_t - D * u_xx + REACTION * u ** 3 - REACTION * u
+
+
+def allen_cahn_initial_condition(x: torch.Tensor) -> torch.Tensor:
+    """u(x, 0) = tanh(KAPPA0 cos(pi x))"""
+    return torch.tanh(KAPPA0 * torch.cos(np.pi * x))
+
+
+def periodic_embedding(x: torch.Tensor, t: torch.Tensor) -> torch.Tensor:
+    """(x, t) -> (cos(pi x), sin(pi x), t): enforces 2-periodicity in x exactly."""
+    return torch.cat([torch.cos(np.pi * x), torch.sin(np.pi * x), t], dim=1)
+
+
+# Uniform test grid
+def reference_axes() -> tuple:
+    """1D axes of the test grid: x (N_X,), t (N_T,)."""
+    return np.linspace(-1.0, 1.0, N_X), np.linspace(0.0, 1.0, N_T)
+
+
+def reference_grid_shape() -> tuple:
+    """(n_x, n_t) of the test grid, i.e. the shape used to reshape flattened test data."""
+    return N_X, N_T
+
+
+def reference_test_data() -> tuple:
+    """Test points, flattened with meshgrid(x, t, indexing='ij'): (N_X*N_T, 1) float32 tensors."""
+    x, t = reference_axes()
+    x_grid, t_grid = torch.meshgrid(torch.tensor(x, dtype=torch.float32),
+                                    torch.tensor(t, dtype=torch.float32), indexing='ij')
+    return x_grid.reshape(-1, 1), t_grid.reshape(-1, 1)
+
+
+def reference_exact_solution() -> torch.Tensor:
+    """Exact u on the test grid, aligned with reference_test_data(): (N_X*N_T, 1) float32 tensor."""
+    x_test, t_test = reference_test_data()
+    return allen_cahn_exact(x_test, t_test)
+
 
 # Periodic input embedding (x, t) -> (cos(pi x), sin(pi x), t), applied before the first layer
 # of every model (identical for all methods). It enforces periodicity in x exactly, so the

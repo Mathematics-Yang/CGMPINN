@@ -9,7 +9,6 @@ from matplotlib import cm
 from matplotlib.ticker import ScalarFormatter
 from sklearn.mixture import GaussianMixture
 import os
-import sys
 import string
 import re
 
@@ -45,15 +44,6 @@ plt.rcParams.update({
     'savefig.bbox': 'tight'
 })
 
-# Shared Allen-Cahn helpers (exact solution, source term, initial condition, periodic embedding)
-if SCRIPT_DIR not in sys.path:
-    sys.path.insert(0, SCRIPT_DIR)
-from allen_cahn_utils import (  # noqa: E402
-    allen_cahn_source, allen_cahn_initial_condition, periodic_embedding, reference_axes,
-    reference_test_data, reference_exact_solution, reference_grid_shape, load_reference_solution,
-    KAPPA0,
-)
-
 # set random seeds for reproducibility
 torch.manual_seed(1224)
 np.random.seed(1224)
@@ -63,6 +53,76 @@ D = 1e-4         # Diffusion coefficient
 REACTION = 1.0   # Reaction coefficient
 SPACE_DOMAIN = (-1.0, 1.0)  # Spatial domain [-1, 1] (periodic)
 TIME_DOMAIN = (0.0, 1.0)    # Temporal domain [0, 1]
+
+KAPPA0 = 1.0        # interface sharpness at t = 0
+KAPPA1 = 10.0       # interface sharpness at t = 1
+N_X, N_T = 512, 201  # test grid
+
+
+def kappa(t):
+    return KAPPA0 + (KAPPA1 - KAPPA0) * t
+
+
+def allen_cahn_exact(x, t):
+    """Exact solution u(x, t); works for torch tensors and numpy arrays."""
+    if isinstance(x, torch.Tensor):
+        return torch.tanh(kappa(t) * torch.cos(np.pi * x))
+    return np.tanh(kappa(t) * np.cos(np.pi * x))
+
+
+def allen_cahn_source(x: torch.Tensor, t: torch.Tensor) -> torch.Tensor:
+    """Source term f = u_t - D u_xx + u^3 - u of the exact solution (closed form, differentiable)."""
+    c = torch.cos(np.pi * x)
+    s = torch.sin(np.pi * x)
+    k = kappa(t)
+    u = torch.tanh(k * c)
+    sech2 = 1.0 - u ** 2
+    u_t = sech2 * (KAPPA1 - KAPPA0) * c
+    u_xx = -np.pi ** 2 * k * sech2 * (2.0 * k * u * s ** 2 + c)
+    return u_t - D * u_xx + REACTION * u ** 3 - REACTION * u
+
+
+def allen_cahn_initial_condition(x: torch.Tensor) -> torch.Tensor:
+    """u(x, 0) = tanh(KAPPA0 cos(pi x))"""
+    return torch.tanh(KAPPA0 * torch.cos(np.pi * x))
+
+
+def periodic_embedding(x: torch.Tensor, t: torch.Tensor) -> torch.Tensor:
+    """(x, t) -> (cos(pi x), sin(pi x), t): enforces 2-periodicity in x exactly."""
+    return torch.cat([torch.cos(np.pi * x), torch.sin(np.pi * x), t], dim=1)
+
+
+# Uniform test grid
+def reference_axes() -> tuple:
+    """1D axes of the test grid: x (N_X,), t (N_T,)."""
+    return np.linspace(-1.0, 1.0, N_X), np.linspace(0.0, 1.0, N_T)
+
+
+def load_reference_solution() -> tuple:
+    """x (N_X,), t (N_T,), u (N_T, N_X) of the exact solution on the test grid."""
+    x, t = reference_axes()
+    u = allen_cahn_exact(x[None, :], t[:, None])
+    return x, t, u
+
+
+def reference_grid_shape() -> tuple:
+    """(n_x, n_t) of the test grid, i.e. the shape used to reshape flattened test data."""
+    return N_X, N_T
+
+
+def reference_test_data() -> tuple:
+    """Test points, flattened with meshgrid(x, t, indexing='ij'): (N_X*N_T, 1) float32 tensors."""
+    x, t = reference_axes()
+    x_grid, t_grid = torch.meshgrid(torch.tensor(x, dtype=torch.float32),
+                                    torch.tensor(t, dtype=torch.float32), indexing='ij')
+    return x_grid.reshape(-1, 1), t_grid.reshape(-1, 1)
+
+
+def reference_exact_solution() -> torch.Tensor:
+    """Exact u on the test grid, aligned with reference_test_data(): (N_X*N_T, 1) float32 tensor."""
+    x_test, t_test = reference_test_data()
+    return allen_cahn_exact(x_test, t_test)
+
 
 # Periodic input embedding (x, t) -> (cos(pi x), sin(pi x), t) before the first layer
 # (must match the training scripts)
@@ -702,85 +762,82 @@ class CGMPINN(nn.Module):
 
         return weights[0] * pde_loss_val + weights[1] * initial_loss_val + weights[2] * boundary_loss_val
 
-# General function to load models
-def load_pinn_model(model_class, model_kwargs, weight_path, device='cpu'):
-    """
-    Load a saved PINN (model parameters + loss history + training time).
+# Model Loading Function
+MODEL_NAMES = ("PINN", "lbPINN", "gPINN", "LNN-PINN", "STAR-PINN",
+               "SA-PINN", "SelectNet", "CGMPINN")
 
-    Raises an error instead of silently falling back to a randomly initialized
-    model, so that figures are never produced from untrained weights.
-    :param model_class: Model class (e.g., PINN, STAR_PINN, LNN_PINN, etc.)
-    :param model_kwargs: Model initialization parameters (dictionary)
-    :param weight_path: Full path to the weight file (.pth)
-    :param device: Device to load the model on (cpu/cuda)
-    :return: (Loaded model, auxiliary information dictionary)
-    """
-    if not os.path.exists(weight_path):
-        raise FileNotFoundError(f"Weight file not found: {weight_path}")
 
-    loaded_data = torch.load(weight_path, map_location=device, weights_only=False)
-
-    model = model_class(**model_kwargs)
-    model = model.to(device)
-
-    # strict=True (default): any architecture mismatch raises a RuntimeError
-    if isinstance(loaded_data, dict) and 'model_state_dict' in loaded_data:
-        # Complete custom dictionary format
-        model.load_state_dict(loaded_data['model_state_dict'])
-        aux_info = {
-            'loss_history': loaded_data.get('loss_history', []),
-            'training_time': loaded_data.get('training_time', 0.0),
-            'final_total_loss': loaded_data.get('final_total_loss', float('inf')),
-            'hyper_parameters': loaded_data.get('hyper_parameters', {})
-        }
-    else:
-        # Old format: pure state_dict
-        model.load_state_dict(loaded_data)
-        aux_info = {
-            'loss_history': [],
-            'training_time': 0.0,
-            'final_total_loss': float('inf')
-        }
-    print(f"✅ Successfully loaded model weights: {weight_path}")
-
+def load_pinn_model(model_class, model_kwargs, weight_path, device="cpu"):
+    """Load a trained solution with strict parameter and shape checks."""
+    checkpoint = torch.load(weight_path, map_location=device, weights_only=False)
+    model = model_class(**model_kwargs).to(device)
+    model.load_state_dict(checkpoint.get("model_state_dict", checkpoint), strict=True)
     model.eval()
+    return model, checkpoint
 
-    # Handle loss history format
-    if isinstance(aux_info['loss_history'], torch.Tensor):
-        aux_info['loss_history'] = aux_info['loss_history'].cpu().numpy().tolist()
-    elif not isinstance(aux_info['loss_history'], list):
-        aux_info['loss_history'] = []
 
-    return model, aux_info
+def recorded_loss(checkpoint):
+    """Return each measured training loss at its original optimizer step."""
+    history = checkpoint.get("loss_history", [])
+    if not history:
+        return None
+    if isinstance(history[0], dict):
+        history = [item["total"] for item in history]
+
+    steps = checkpoint.get("loss_steps")
+    if steps is None:
+        params = checkpoint.get("hyper_parameters", {})
+        adam = params.get("adam_epochs", 0)
+        total = adam + params.get("lbfgs_max_iter", 0)
+        if total and len(history) != total:
+            # The archived runs logged step 1 of each stage and every 100th step.
+            steps = sorted({1, adam + 1, *range(100, total + 1, 100)})
+        else:
+            steps = range(1, len(history) + 1)
+    if len(steps) != len(history):
+        raise ValueError("Loss values and iteration numbers have different lengths")
+    return np.asarray(steps), np.asarray(history, dtype=float)
+
+
+# Fixed colors: the six original methods keep the colors of the other benchmarks.
+METHOD_COLORS = {"PINN": "C0", "lbPINN": "C1", "gPINN": "C2", "LNN-PINN": "C3",
+                 "STAR-PINN": "C4", "SA-PINN": "C6", "SelectNet": "C9", "CGMPINN": "C5"}
+
+
+def plot_loss_histories(ax, histories):
+    """Plot all loss curves at the iterations recorded for every method."""
+    available = [series for series in histories if series is not None]
+    common = set(available[0][0].tolist()) if available else set()
+    for steps, _ in available[1:]:
+        common &= set(steps.tolist())
+    for name, series in zip(MODEL_NAMES, histories):
+        if series is not None:
+            steps, losses = series
+            keep = np.isin(steps, sorted(common))
+            ax.semilogy(steps[keep], losses[keep], label=name, linewidth=2,
+                        color=METHOD_COLORS[name])
+
 
 # Visualization function for 1D Allen-Cahn equation
 def plot_comparison_group(loss_histories_list, solution_results_list, test_data, u_exact_np):
     """Comparison plot for 1D Allen-Cahn equation"""
-    model_names = ["PINN", "lbPINN", "gPINN", "LNN-PINN", "STAR-PINN", "CGMPINN"]
+    model_names = MODEL_NAMES
     x_test, t_test = test_data
     n_x, n_t = reference_grid_shape()
 
-    # Reshape test data for plotting
-    x_test_grid = x_test.numpy().reshape(n_x, n_t)
-    t_test_grid = t_test.numpy().reshape(n_x, n_t)
+    extent = (*TIME_DOMAIN, *SPACE_DOMAIN)
     u_exact_grid = u_exact_np.reshape(n_x, n_t)
 
     # 1. Loss curve comparison
     plt.figure(figsize=(12, 6))
-    for i, loss_history in enumerate(loss_histories_list):
-        if len(loss_history) > 0:
-            plt.plot(loss_history, label=model_names[i], linewidth=2)
-        else:
-            # Generate simulated loss curve
-            sim_loss = np.logspace(0, -4, 1000)
-            plt.plot(sim_loss, label=f"{model_names[i]} (Demo)", linewidth=2, linestyle='--')
+    plot_loss_histories(plt.gca(), loss_histories_list)
     plt.xlabel("Iteration", fontsize=12)
     plt.ylabel("Loss (Log Scale)", fontsize=12)
     plt.yscale("log")
     plt.legend(fontsize=10)
     plt.tight_layout()
     save_figure("comparison_group_loss")
-    plt.show()
+    plt.close()
 
     # 2. Solution and error comparison (2D heatmap)
     n_models = min(len(solution_results_list), len(model_names))
@@ -797,7 +854,7 @@ def plot_comparison_group(loss_histories_list, solution_results_list, test_data,
 
         # Solution comparison (heatmap)
         ax1 = axes[idx, 0]
-        im1 = ax1.pcolormesh(t_test_grid, x_test_grid, u_pred_grid, cmap=cm.jet, shading='gouraud')
+        im1 = ax1.imshow(u_pred_grid, extent=extent, cmap=cm.jet, origin="lower", aspect="auto")
         ax1.set_xlabel("Time (t)", fontsize=10)
         ax1.set_ylabel("Position (x)", fontsize=10)
         ax1.set_title(f"{model_names[idx]} - Prediction", fontsize=12)
@@ -805,7 +862,7 @@ def plot_comparison_group(loss_histories_list, solution_results_list, test_data,
 
         # Exact solution
         ax2 = axes[idx, 1]
-        im2 = ax2.pcolormesh(t_test_grid, x_test_grid, u_exact_grid, cmap=cm.jet, shading='gouraud')
+        im2 = ax2.imshow(u_exact_grid, extent=extent, cmap=cm.jet, origin="lower", aspect="auto")
         ax2.set_xlabel("Time (t)", fontsize=10)
         ax2.set_ylabel("Position (x)", fontsize=10)
         ax2.set_title("Exact Solution", fontsize=12)
@@ -813,7 +870,7 @@ def plot_comparison_group(loss_histories_list, solution_results_list, test_data,
 
         # Error map
         ax3 = axes[idx, 2]
-        im3 = ax3.pcolormesh(t_test_grid, x_test_grid, error_grid, cmap=cm.RdBu_r, shading='gouraud')
+        im3 = ax3.imshow(error_grid, extent=extent, cmap=cm.RdBu_r, origin="lower", aspect="auto")
         ax3.set_xlabel("Time (t)", fontsize=10)
         ax3.set_ylabel("Position (x)", fontsize=10)
         ax3.set_title(f"{model_names[idx]} - Absolute Error", fontsize=12)
@@ -822,11 +879,11 @@ def plot_comparison_group(loss_histories_list, solution_results_list, test_data,
     plt.tight_layout()
     plt.subplots_adjust(top=0.93)
     save_figure("comparison_group_solution")
-    plt.show()
+    plt.close()
 
 def plot_error_analysis_group(solution_results_list, test_data, model_names=None):
     if model_names is None:
-        model_names = ["PINN", "lbPINN", "gPINN", "LNN-PINN", "STAR-PINN", "CGMPINN"]
+        model_names = MODEL_NAMES
     n_models = min(len(solution_results_list), len(model_names))
 
     x_test_flat, t_test_flat = test_data
@@ -896,22 +953,17 @@ def plot_error_analysis_group(solution_results_list, test_data, model_names=None
     plt.tight_layout()
     plt.subplots_adjust(top=0.93)
     save_figure("error_analysis_group")
-    plt.show()
+    plt.close()
 
 def plot_comparison_group_plus(loss_histories_list, solution_results_list, test_data, u_exact_np):
-    model_names = ["PINN", "lbPINN", "gPINN", "LNN-PINN", "STAR-PINN", "CGMPINN"]
+    model_names = MODEL_NAMES
     x_test, t_test = test_data
     n_x, n_t = reference_grid_shape()
-    cgmpinn_result = solution_results_list[5]
+    cgmpinn_result = solution_results_list[model_names.index("CGMPINN")]
     fig, axes = plt.subplots(1, 4, figsize=(24, 5))
 
     ax1 = axes[0]
-    for i, loss_history in enumerate(loss_histories_list):
-        if len(loss_history) > 0:
-            ax1.plot(loss_history, label=model_names[i], linewidth=2)
-        else:
-            sim_loss = np.logspace(0, -4, 1000)
-            ax1.plot(sim_loss, label=f"{model_names[i]} (Demo)", linewidth=2, linestyle='--')
+    plot_loss_histories(ax1, loss_histories_list)
     ax1.set_xlabel("Iteration", fontsize=12)
     ax1.set_ylabel("Loss (Log Scale)", fontsize=12)
     ax1.set_yscale("log")
@@ -966,7 +1018,7 @@ def plot_comparison_group_plus(loss_histories_list, solution_results_list, test_
     plt.tight_layout()
     plt.subplots_adjust(top=0.90, wspace=0.25)
     save_figure("comparison_group_plus")
-    plt.show()
+    plt.close()
 
 def find_interface_position(x_np: np.ndarray, u_np: np.ndarray) -> float:
     """Right interface of the Allen-Cahn solution: first +/- zero crossing for x >= 0 (linear interpolation)"""
@@ -979,17 +1031,12 @@ def find_interface_position(x_np: np.ndarray, u_np: np.ndarray) -> float:
     return xs[i] - us[i] * (xs[i + 1] - xs[i]) / (us[i + 1] - us[i])
 
 def plot_ac_tracking_and_balance(loss_histories_list, solution_results_list, test_data, u_exact_np, models_dict, n_times=50, n_x=500):
-    model_names = ["PINN", "lbPINN", "gPINN", "LNN-PINN", "STAR-PINN", "CGMPINN"]
+    model_names = MODEL_NAMES
 
     fig, axes = plt.subplots(1, 4, figsize=(32, 6))
 
     ax1 = axes[0]
-    for i, loss_history in enumerate(loss_histories_list):
-        if len(loss_history) > 0:
-            ax1.plot(loss_history, label=model_names[i], linewidth=2)
-        else:
-            sim_loss = np.logspace(0, -4, 1000)
-            ax1.plot(sim_loss, label=f"{model_names[i]}", linewidth=2, linestyle='--')
+    plot_loss_histories(ax1, loss_histories_list)
     ax1.set_xlabel("Iteration", fontsize=12)
     ax1.set_ylabel("Loss (Log Scale)", fontsize=12)
     ax1.set_yscale("log")
@@ -1080,7 +1127,7 @@ def plot_ac_tracking_and_balance(loss_histories_list, solution_results_list, tes
     plt.tight_layout()
     plt.subplots_adjust(top=0.90, wspace=0.20)
     save_figure(f"ac_tracking_and_balance_nt{n_times}_nx{n_x}")
-    plt.show()
+    plt.close()
 
 def plot_ac_term_balance_detailed(model, model_name="CGMPINN", time_points=(0.25, 0.5, 1.0), n_x=300):
     x_vals = torch.linspace(SPACE_DOMAIN[0], SPACE_DOMAIN[1], n_x).reshape(-1, 1).requires_grad_(True)
@@ -1153,256 +1200,61 @@ def plot_ac_term_balance_detailed(model, model_name="CGMPINN", time_points=(0.25
 
     plt.tight_layout()
     save_figure(f"ac_term_balance_detailed_{model_name}")
-    plt.show()
-
-# Data generation for training (used for loss calculation in demo)
-def generate_training_data(n_pde=1500, n_initial=300, n_boundary=300):
-    """Generate training data for 1D Allen-Cahn equation"""
-    # PDE points (x∈[-1,1], t∈[0,1])
-    x_pde = (torch.rand(n_pde, 1) * 2 - 1).requires_grad_(True)  # [-1,1]
-    t_pde = torch.rand(n_pde, 1).requires_grad_(True)
-    pde_data = (x_pde, t_pde)
-
-    # Initial condition points (t=0, x∈[-1,1])
-    x_initial = (torch.rand(n_initial, 1) * 2 - 1).requires_grad_(True)  # [-1,1]
-    t_initial = torch.zeros_like(x_initial, requires_grad=True)
-    initial_data = (x_initial, t_initial)
-
-    # Boundary condition points (t∈[0,1])
-    t_boundary = torch.rand(n_boundary, 1).requires_grad_(True)
-    boundary_data = t_boundary
-
-    return pde_data, initial_data, boundary_data
+    plt.close()
 
 # Main execution function
 def main():
-    # 1. Initialize basic components
-    tanh_activation = TanhActivation()
+    # 1. Build the same test grid and periodic embedding used for training.
     test_data = generate_test_data(N_TEST)
-    x_test, t_test = test_data
-    device = torch.device("cpu")
-
-    # Generate training data (for loss calculation in demo)
-    pde_data, initial_data, boundary_data = generate_training_data()
-
-    # GMM and ReLoBRaLo parameters (3 loss terms for Allen-Cahn equation)
-    gmm_kwargs = {"n_components":4, "update_interval":100, "beta":1.0, "tau_saturation":0.8}
-    relobralo_kwargs = {"n_losses":3, "alpha":0.999, "temperature":1.0, "rho":0.99, "device":device}
-
-    # 2. Exact solution on the test grid
     u_exact = reference_exact_solution()
     u_exact_np = u_exact.numpy()
 
-    # 3. Construct weight file paths
-    data_dir = PARAMETER_DIR
-    os.makedirs(data_dir, exist_ok=True)
-
-    # Define loading configurations for each model
-    model_load_configs = {
-        "PINN": {
-            "model_class": PINN,
-            "model_kwargs": {
-                "input_dim": INPUT_DIM,
-                "output_dim": OUTPUT_DIM,
-                "hidden_dim": HIDDEN_DIM,
-                "n_layers": N_LAYERS,
-                "activation": tanh_activation
-            },
-            "weight_path": os.path.join(data_dir, "1D_allen_cahn_tanh_adam2lbfgs_pinn.pth")
-        },
-        "lbPINN": {
-            "model_class": lbPINN,
-            "model_kwargs": {
-                "input_dim": INPUT_DIM,
-                "output_dim": OUTPUT_DIM,
-                "hidden_dim": HIDDEN_DIM,
-                "n_layers": N_LAYERS,
-                "activation": tanh_activation
-            },
-            "weight_path": os.path.join(data_dir, "1D_allen_cahn_tanh_adam2lbfgs_lbpinn.pth")
-        },
-        "gPINN": {
-            "model_class": gPINN,
-            "model_kwargs": {
-                "input_dim": INPUT_DIM,
-                "output_dim": OUTPUT_DIM,
-                "hidden_dim": HIDDEN_DIM,
-                "n_layers": N_LAYERS,
-                "activation": tanh_activation,
-                "grad_weight": GRAD_WEIGHT
-            },
-            "weight_path": os.path.join(data_dir, "1D_allen_cahn_tanh_adam2lbfgs_gpinn.pth")
-        },
-        "LNN-PINN": {
-            "model_class": LNN_PINN,
-            "model_kwargs": {
-                "input_dim": INPUT_DIM,
-                "output_dim": OUTPUT_DIM,
-                "hidden_dim": HIDDEN_DIM,
-                "n_layers": N_LAYERS,
-                "activation": tanh_activation
-            },
-            "weight_path": os.path.join(data_dir, "1D_allen_cahn_tanh_adam2lbfgs_lnn_pinn.pth")
-        },
-        "STAR-PINN": {
-            "model_class": STAR_PINN,
-            "model_kwargs": {
-                "input_dim": INPUT_DIM,
-                "output_dim": OUTPUT_DIM,
-                "hidden_dim": HIDDEN_DIM,
-                "n_layers_per_block": N_LAYERS_PER_BLOCK,
-                "activation": tanh_activation,
-                "n_blocks": N_BLOCKS
-            },
-            "weight_path": os.path.join(data_dir, "1D_allen_cahn_tanh_adam2lbfgs_star_pinn.pth")
-        },
-        "CGMPINN": {
-            "model_class": CGMPINN,
-            "model_kwargs": {
-                "input_dim": INPUT_DIM,
-                "output_dim": OUTPUT_DIM,
-                "hidden_dim": HIDDEN_DIM,
-                "n_layers": N_LAYERS,
-                "activation": tanh_activation,
-                "use_curriculum": True,
-                "gmm_kwargs": gmm_kwargs,
-                "relobralo_kwargs": relobralo_kwargs
-            },
-            "weight_path": os.path.join(data_dir, "1D_allen_cahn_tanh_adam2lbfgs_cgmpinn.pth")
-        }
+    # 2. Configure the eight solution networks.
+    common = dict(input_dim=INPUT_DIM, output_dim=OUTPUT_DIM, hidden_dim=HIDDEN_DIM,
+                  activation=TanhActivation())
+    dense = dict(common, n_layers=N_LAYERS)
+    # SA-PINN and SelectNet share the PINN solution architecture at inference.
+    configurations = {
+        "PINN": (PINN, dense),
+        "lbPINN": (lbPINN, dense),
+        "gPINN": (gPINN, dict(dense, grad_weight=GRAD_WEIGHT)),
+        "LNN-PINN": (LNN_PINN, dense),
+        "STAR-PINN": (STAR_PINN, dict(common, n_layers_per_block=N_LAYERS_PER_BLOCK, n_blocks=N_BLOCKS)),
+        "SA-PINN": (PINN, dense),
+        "SelectNet": (PINN, dense),
+        "CGMPINN": (CGMPINN, dict(dense, relobralo_kwargs={"n_losses": 3})),
     }
 
-    # 4. Load models, evaluate, and store results
-    loss_histories = {}
-    solution_results = {}
-    run_times = {}
+    # 3. Load each model once and evaluate the saved parameters.
+    models, histories, results = {}, [], []
+    print(f"{'Model':<14}{'Time (s)':>12}{'L2':>14}{'Relative L2':>16}{'L-inf':>14}{'Loss':>14}")
+    for name in MODEL_NAMES:
+        suffix = name.lower().replace("-", "_")
+        path = os.path.join(PARAMETER_DIR, f"1D_allen_cahn_tanh_adam2lbfgs_{suffix}.pth")
+        model_class, kwargs = configurations[name]
+        model, checkpoint = load_pinn_model(model_class, kwargs, path)
+        models[name] = model
+        histories.append(recorded_loss(checkpoint))
+        l2, relative, linf, error, prediction = evaluate_model(model, test_data, u_exact)
+        results.append({"u_pred": prediction, "pointwise_error": error})
+        seconds = checkpoint.get("training_time")
+        total = checkpoint.get("final_total_loss")
+        time_text = f"{seconds:.1f}" if seconds is not None else "N/A"
+        loss_text = f"{total:.4e}" if total is not None else "N/A"
+        print(f"{name:<14}{time_text:>12}{l2:>14.4e}{relative:>16.4e}{linf:>14.4e}{loss_text:>14}")
+        if histories[-1] is None:
+            print(f"{name} has no recorded loss history. Skipping its loss curve.")
 
-    for model_name, config in model_load_configs.items():
-        print(f"\n🔍 Loading model: {model_name}")
-        model, aux_info = load_pinn_model(
-            model_class=config["model_class"],
-            model_kwargs=config["model_kwargs"],
-            weight_path=config["weight_path"],
-            device=device
-        )
+    # 4. Plot predictions, errors, interface tracking, and the term balance.
+    plot_comparison_group(histories, results, test_data, u_exact_np)
+    plot_error_analysis_group(results, test_data)
+    plot_comparison_group_plus(histories, results, test_data, u_exact_np)
+    for n_times in (50, 100):
+        plot_ac_tracking_and_balance(histories, results, test_data, u_exact_np, models,
+                                     n_times=n_times, n_x=500)
+    plot_ac_term_balance_detailed(models["CGMPINN"], model_name="CGMPINN",
+                                  time_points=(0.25, 0.5, 1.0), n_x=300)
 
-        if model is None:
-            u_pred_np = np.zeros_like(u_exact_np)
-            pointwise_error = np.zeros_like(u_exact_np)
-            l2_error = float('inf')
-            l2rel_error = float('inf')
-            linf_error = float('inf')
-            loss_history = []
-            run_time = 0.0
-            final_train_loss = float('inf')
-        else:
-            # Evaluate model
-            x_test_device = x_test.to(device)
-            t_test_device = t_test.to(device)
-            u_exact_device = u_exact.to(device)
-
-            metrics = evaluate_model(model, (x_test_device, t_test_device), u_exact_device)
-            l2_error, l2rel_error, linf_error, pointwise_error, u_pred_np = metrics
-            loss_history = aux_info.get('loss_history', [])
-
-            # Process loss history
-            if isinstance(loss_history, list) and len(loss_history) > 0:
-                first_item = loss_history[0]
-                if isinstance(first_item, dict):
-                    loss_history = [item.get('total', 0.0) for item in loss_history if isinstance(item, dict) and 'total' in item]
-                elif isinstance(first_item, torch.Tensor):
-                    loss_history = [x.item() for x in loss_history]
-                elif not isinstance(first_item, (int, float)):
-                    print(f"⚠️ {model_name}: Unknown loss history format {type(first_item)}")
-                    loss_history = []
-            else:
-                # Generate simulated loss curve
-                loss_history = np.logspace(0, -4, 1000).tolist()
-
-            run_time = aux_info.get('training_time', 0.0)
-            final_train_loss = aux_info.get('final_total_loss', float('inf'))
-
-        # Save data
-        loss_histories[model_name] = loss_history
-        run_times[model_name] = run_time
-        solution_results[model_name] = {
-            "u_pred": u_pred_np,
-            "pointwise_error": pointwise_error,
-            "l2_error": l2_error,
-            "l2rel_error": l2rel_error,
-            "linf_error": linf_error,
-            "final_train_loss": final_train_loss
-        }
-
-    # 5. Plot comparison figures
-    group_losses = [
-        loss_histories["PINN"],
-        loss_histories["lbPINN"],
-        loss_histories["gPINN"],
-        loss_histories["LNN-PINN"],
-        loss_histories["STAR-PINN"],
-        loss_histories["CGMPINN"]
-    ]
-    group_solutions = [
-        solution_results["PINN"],
-        solution_results["lbPINN"],
-        solution_results["gPINN"],
-        solution_results["LNN-PINN"],
-        solution_results["STAR-PINN"],
-        solution_results["CGMPINN"]
-    ]
-    plot_comparison_group(group_losses, group_solutions, test_data, u_exact_np)
-    plot_error_analysis_group(group_solutions, test_data)
-    plot_comparison_group_plus(group_losses, group_solutions, test_data, u_exact_np)
-    plot_ac_tracking_and_balance(group_losses, group_solutions, test_data, u_exact_np,
-                               models_dict={name: load_pinn_model(
-                                   model_class=config["model_class"],
-                                      model_kwargs=config["model_kwargs"],
-                                        weight_path=config["weight_path"],
-                                        device=device
-                                   )[0] for name, config in model_load_configs.items()})
-    plot_ac_term_balance_detailed(
-        model=load_pinn_model(
-            model_class=model_load_configs["CGMPINN"]["model_class"],
-            model_kwargs=model_load_configs["CGMPINN"]["model_kwargs"],
-            weight_path=model_load_configs["CGMPINN"]["weight_path"],
-            device=device
-        )[0],
-        model_name="CGMPINN",
-        time_points=(0.25, 0.5, 1.0),
-        n_x=300
-    )
-    plot_ac_tracking_and_balance(
-        group_losses,
-        group_solutions,
-        test_data,
-        u_exact_np,
-        models_dict={
-            name: load_pinn_model(
-                model_class=config["model_class"],
-                model_kwargs=config["model_kwargs"],
-                weight_path=config["weight_path"],
-                device=device
-            )[0] for name, config in model_load_configs.items()
-        },
-        n_times=100,
-        n_x=500
-    )
-
-    # 6. Print quantitative comparison table
-    print("\n" + "="*120)
-    print("Quantitative Comparison Table for 1D Allen-Cahn Models (Adam→LBFGS, Tanh Activation)")
-    print("="*120)
-    header = f"{'Model Name':<25} {'Run Time (s)':<15} {'L2 Error':<18} {'L2 Relative Error':<18} {'L∞ Error':<18} {'Final Training Loss':<20}"
-    print(header)
-    print("-"*120)
-    for model_name in ["PINN", "lbPINN", "gPINN", "LNN-PINN", "STAR-PINN", "CGMPINN"]:
-        run_time = run_times[model_name]
-        res = solution_results[model_name]
-        print(
-            f"{model_name:<25} {run_time:<15.2f} {res['l2_error']:<18.4e} "
-            f"{res['l2rel_error']:<18.4e} {res['linf_error']:<18.4e} {res['final_train_loss']:<20.4e}"
-        )
 
 if __name__ == "__main__":
     main()

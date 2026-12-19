@@ -20,7 +20,7 @@ CGMPINN 使用高斯混合模型对 PDE 残差分布进行建模，从而估计�
 
 ## 摘要
 
-物理信息神经网络（PINNs）通过在配点上最小化残差来求解偏微分方程（PDEs），但对所有残差一视同仁，常使训练在解含有陡峭层、移动锋面、逐渐变陡的界面或长时间输运时变慢或精度不足。本文提出课程引导高斯混合 PINN（CGMPINN）：周期性地对 PDE 残差的取值拟合一维高斯混合模型（GMM），并把由此得到的残差空间聚类映射回配点，作为损失权重。每个混合分量有一个难度分数（即该分量的条件均方残差）和一个精度因子；一个课程参数将关注点从容易、集中的聚类逐步转向困难的聚类。由于权重在分量内共享并归一化为单位均值，它们具有显式的上下界。我们证明了加权与标准 PDE 损失的一致可比性及近最优性保证、所得时变目标梯度范数的 $O(1/K)$ 界，以及带显式加权偏差项的 Rademacher 复杂度泛化界。在八个基准问题上（从椭圆型、抛物型问题到界面逐渐变陡的 Allen–Cahn 方程和长时间平流问题），CGMPINN 在六种对比方法中取得五次独立运行平均相对 $L_2$ 误差最低的结果，在相近训练时间下相对标准 PINN 降低 55%–98%。消融、超参数敏感性和重采样实验进一步考察了各组成部分的作用。
+物理信息神经网络（PINNs）通过在配点上最小化残差来求解偏微分方程（PDEs），但对所有残差一视同仁，常使训练在解含有陡峭层、移动锋面、逐渐变陡的界面或长时间输运时变慢或精度不足。本文提出课程引导高斯混合 PINN（CGMPINN）：周期性地对 PDE 残差的取值拟合一维高斯混合模型（GMM），并把由此得到的残差空间聚类映射回配点，作为损失权重。每个混合分量有一个难度分数（即该分量的条件均方残差）和一个精度因子；一个课程参数将关注点从容易、集中的聚类逐步转向困难的聚类。由于权重在分量内共享并归一化为单位均值，它们具有显式的上下界。我们证明了加权与标准 PDE 损失的一致可比性及近最优性保证、所得时变目标梯度范数的 $O(1/K)$ 界，以及带显式加权偏差项的 Rademacher 复杂度泛化界。在九个基准问题上（从最高三维的椭圆型问题、抛物型问题到界面逐渐变陡的 Allen–Cahn 方程和长时间平流问题），CGMPINN 在所有对比方法中取得五次独立运行平均相对 $L_2$ 误差最低的结果，在相近训练时间下相对标准 PINN 降低 53%–98%。消融、超参数敏感性和重采样实验进一步考察了各组成部分的作用。
 
 ## 方法亮点
 
@@ -28,7 +28,7 @@ CGMPINN 使用高斯混合模型对 PDE 残差分布进行建模，从而估计�
 - 通过平滑课程参数实现从简单到复杂的动态训练。
 - 使用基于精度的调制机制，在训练早期侧重集中的残差聚类。
 - 可与自适应损失平衡策略结合。
-- 在八个典型 PDE 基准问题上进行实验，覆盖椭圆型、抛物型、双曲型、对流主导型和非线性反应扩散型问题，其中包括 Allen–Cahn 方程和长时间平流方程。
+- 在九个典型 PDE 基准问题上进行实验，覆盖椭圆型、抛物型、双曲型、对流主导型和非线性反应扩散型问题，其中包括 Allen–Cahn 方程和长时间平流方程。
 
 ## 仓库结构
 
@@ -40,6 +40,9 @@ CGMPINN/
 |-- 2D_poisson/
 |   |-- 2D_poisson_code/
 |   `-- 2D_poisson_parameter/
+|-- 3D_poisson/
+|   |-- 3D_poisson_code/
+|   `-- 3D_poisson_parameter/
 |-- 1D_heat/
 |   |-- 1D_heat_code/
 |   `-- 1D_heat_parameter/
@@ -69,12 +72,15 @@ CGMPINN/
 | --- | --- | --- |
 | 1D Poisson | 椭圆型 | `1D_poisson/` |
 | 2D Poisson | 椭圆型 | `2D_poisson/` |
+| 3D Poisson | 椭圆型 | `3D_poisson/` |
 | 1D Heat | 抛物型 | `1D_heat/` |
 | 1D Wave | 双曲型 | `1D_wave/` |
 | 1D Advection-Diffusion | 对流主导型 | `1D_advection_diffusion/` |
 | 1D Fisher-KPP | 非线性反应扩散型 | `1D_fisher_kpp/` |
 | 1D Allen-Cahn | 界面逐渐变陡的非线性反应扩散型 | `1D_allen_cahn/` |
 | 1D 长时间平流 | 长时间区间上的纯平流 | `1D_advection_long/` |
+
+3D Poisson 算例定义在单位立方体上。八种方法都使用 8000 个内部点、每个面 400 个边界点和 $41^3$ 个测试点。运行 `3D_poisson/3D_poisson_code/3D_poisson_plot.py` 可从现有模型生成中截面解、绝对误差和各方向的截面均方根误差。
 
 ## 包含的方法
 
@@ -84,8 +90,10 @@ CGMPINN/
 - `PINN`：标准物理信息神经网络。
 - `gPINN`：梯度增强 PINN。
 - `lbPINN`：损失平衡 PINN。
-- `LNN-PINN`：局部自适应神经网络 PINN。
-- `STAR-PINN`：自训练自适应残差 PINN。
+- `LNN-PINN`：采用液态残差块的 PINN。
+- `STAR-PINN`：堆叠自适应残差 PINN。
+- `SA-PINN`：逐点权重可训练的自适应 PINN。
+- `SelectNet`：带辅助选择网络的自步 PINN。
 - `ablation`：CGMPINN 的消融实验版本（GMMPINN、CLPINN，以及去掉精度因子的 CGMPINN）。
 
 ## 环境安装
@@ -127,6 +135,14 @@ python 1D_poisson_CGMPINN.py
 python 1D_poisson_plot.py
 ```
 
+SA-PINN 和 SelectNet 的运行方式相同，例如：
+
+```bash
+cd 3D_poisson/3D_poisson_code
+python 3D_poisson_SA_PINN.py
+python 3D_poisson_SelectNet.py
+```
+
 ## 预训练参数
 
 已保存的模型参数位于对应的 `*_parameter` 文件夹中。例如：
@@ -136,6 +152,15 @@ python 1D_poisson_plot.py
 |-- 1D_heat_tanh_adam2lbfgs_cgmpinn.pth
 |-- 1D_heat_tanh_adam2lbfgs_pinn.pth
 |-- 1D_heat_tanh_adam2lbfgs_gpinn.pth
+`-- ...
+```
+
+SA-PINN 和 SelectNet 的参数文件采用相同的命名方式，例如：
+
+```text
+3D_poisson/3D_poisson_parameter/
+|-- 3D_poisson_tanh_adam2lbfgs_sa_pinn.pth
+|-- 3D_poisson_tanh_adam2lbfgs_selectnet.pth
 `-- ...
 ```
 
@@ -153,10 +178,12 @@ python 1D_poisson_plot.py
 
 | 文件 | 内容 |
 | --- | --- |
-| `main_comparison.csv` | 八个基准问题上的全部方法；`cpu_time_s` 为 `*_parameter` 中所提供参数对应运行的 CPU 训练时间 |
-| `ablation.csv` | 八个基准问题上的 GMMPINN、CLPINN、去掉精度因子的 CGMPINN 与 CGMPINN |
+| `main_comparison.csv` | 9 个算例，共 58 个方法与算例组合，每组 5 次运行。`cpu_time_s` 记录代表性运行的耗时 |
+| `ablation.csv` | 9 个算例上的 GMMPINN、CLPINN、去掉精度因子的 CGMPINN 和 CGMPINN，共 36 组，每组 5 次运行 |
 | `sensitivity.csv` | 1D Poisson 与 1D Heat 上 CGMPINN 对 `G`、`k_upd`、`beta`、`c_sat` 的单因素敏感性 |
 | `resampling.csv` | 1D Poisson、1D Advection-Diffusion、1D Fisher-KPP 上固定配点与重采样内部配点的对比 |
+
+1D Allen–Cahn 的 SA-PINN、SelectNet 模型和 3D Poisson 的主对比模型每 100 步记录一次损失，绘图脚本在这些步数上绘制所有方法的损失曲线。运行 `3D_poisson/3D_poisson_code/3D_poisson_ablation.py` 可直接用随附模型生成 3D Poisson 的消融图。
 
 列含义：`rel_e2`（相对 $L_2$ 误差）、`e2`（$L_2$ 误差）、`e_inf`（最大绝对误差）、`e_loss`（各方法自身训练目标的最终值；不同损失加权的方法之间不可直接比较）。
 
