@@ -95,6 +95,8 @@ CGMPINN/
 - `SA-PINN`：逐点权重可训练的自适应 PINN。
 - `SelectNet`：带辅助选择网络的自步 PINN。
 - `ablation`：CGMPINN 的消融实验版本（GMMPINN、CLPINN，以及去掉精度因子的 CGMPINN）。
+- `sensitivity`：CGMPINN 的超参数敏感性实验（1D Poisson 和 1D Heat）。
+- `resampling`：PINN、STAR-PINN 和 CGMPINN 在固定配点与重采样内部配点下的对比（1D Poisson、1D Advection-Diffusion 和 1D Fisher-KPP）。
 
 ## 环境安装
 
@@ -143,6 +145,17 @@ python 3D_poisson_SA_PINN.py
 python 3D_poisson_SelectNet.py
 ```
 
+运行超参数敏感性和重采样实验，以 1D Poisson 方程为例：
+
+```bash
+cd 1D_poisson/1D_poisson_code
+python 1D_poisson_sensitivity.py
+python 1D_poisson_resampling.py
+```
+
+- `*_sensitivity.py` 在默认值附近逐一改变 `G`、`k_upd`、`beta` 和 `c_sat`（代码中依次为 `n_components`、`update_interval`、`beta` 和 `tau_saturation`），每种配置使用三个随机种子，共 39 次训练。
+- `*_resampling.py` 分别用固定的和重采样的内部配点训练各方法，每种情形使用三个随机种子，共 18 次训练。内部配点每 200 步 Adam 重新抽取一次，L-BFGS 阶段使用固定点集。
+
 ## 预训练参数
 
 已保存的模型参数位于对应的 `*_parameter` 文件夹中。例如：
@@ -169,6 +182,7 @@ SA-PINN 和 SelectNet 的参数文件采用相同的命名方式，例如：
 ## 输出
 
 - 训练脚本会把训练好的 Adam→L-BFGS（Tanh）模型保存到对应的 `*_parameter` 文件夹，并覆盖其中的同名文件。
+- 敏感性和重采样脚本会打印汇总表（均值与样本标准差）并保存图片，不写入模型参数。
 - 绘图脚本在权重文件缺失或与模型结构不匹配时会直接报错。
 - 所有图片以 PDF（600 dpi）格式保存到 `<算例>/<算例>_picture/`，例如 `1D_heat/1D_heat_picture/1D_heat_plot_comparison_group_loss.pdf`。该文件夹会自动创建，且不纳入 git 版本管理。
 

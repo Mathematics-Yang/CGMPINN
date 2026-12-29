@@ -95,6 +95,8 @@ The repository contains implementations of:
 - `SA-PINN`: self-adaptive PINN with trainable pointwise weights.
 - `SelectNet`: self-paced PINN with an auxiliary selection network.
 - `ablation`: ablation variants of CGMPINN (GMMPINN, CLPINN, and CGMPINN without the precision factor).
+- `sensitivity`: hyperparameter-sensitivity study of CGMPINN (1D Poisson and 1D Heat).
+- `resampling`: fixed versus resampled interior collocation points for PINN, STAR-PINN, and CGMPINN (1D Poisson, 1D Advection-Diffusion, and 1D Fisher-KPP).
 
 ## Installation
 
@@ -143,6 +145,17 @@ python 3D_poisson_SA_PINN.py
 python 3D_poisson_SelectNet.py
 ```
 
+Run the hyperparameter-sensitivity and resampling studies, for example on the 1D Poisson equation:
+
+```bash
+cd 1D_poisson/1D_poisson_code
+python 1D_poisson_sensitivity.py
+python 1D_poisson_resampling.py
+```
+
+- `*_sensitivity.py` varies `G`, `k_upd`, `beta`, and `c_sat` one at a time around the default values (`n_components`, `update_interval`, `beta`, and `tau_saturation` in the code), with three random seeds per configuration (39 training runs).
+- `*_resampling.py` trains each method with fixed and with resampled interior points, with three random seeds per case (18 training runs). The interior points are redrawn every 200 Adam steps, and the L-BFGS stage uses the fixed point set.
+
 ## Pretrained Parameters
 
 Saved model parameters are provided in the corresponding `*_parameter` directories. For example:
@@ -169,6 +182,7 @@ These files can be used by the plotting scripts to reproduce visual comparisons 
 ## Outputs
 
 - Training scripts save the trained Adam→L-BFGS (Tanh) model to the corresponding `*_parameter` directory, overwriting the provided file with the same name.
+- The sensitivity and resampling scripts print a summary table (mean and sample standard deviation) and save a figure; they do not write model parameters.
 - The plotting scripts raise an error if a weight file is missing or does not match the model architecture.
 - All figures are saved as PDF (600 dpi) to `<benchmark>/<benchmark>_picture/`, e.g. `1D_heat/1D_heat_picture/1D_heat_plot_comparison_group_loss.pdf`. The folder is created automatically and is not tracked by git.
 
