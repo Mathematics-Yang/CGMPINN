@@ -548,7 +548,7 @@ def train_1D_poisson_STAR_PINN_with_activations_and_source_term():
     print("Best Performance for Each Activation Function (Sorted by Standard L2 Error - STAR-PINN)")
     print("="*100)
     for activation_name in activation_names:
-        print(f"\n【{activation_name}】")
+        print(f"\n[{activation_name}]")
         optim_results = []
         for optim_label, results in activation_results[activation_name].items():
             train_time = activation_training_times[activation_name][optim_labels.index(optim_label)]

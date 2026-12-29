@@ -10,7 +10,7 @@
 
 Official implementation of **Curriculum-Guided Gaussian Mixture Physics-Informed Neural Network (CGMPINN)**.
 
-[English](README.md) | [中文](README_CN.md)
+[English](README.md) | [Chinese](README_CN.md)
 
 CGMPINN uses Gaussian mixture modeling to estimate the spatially varying difficulty of PDE residuals and applies a smooth curriculum schedule that progressively shifts optimization from easier regions to harder regions. The method can also be combined with self-adaptive loss balancing.
 

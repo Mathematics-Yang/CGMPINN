@@ -554,7 +554,7 @@ def train_1D_fisher_kpp_LNN_PINN():
     print("Best performances of each optimizer (sorted by standard L2 error - LNN-PINN)")
     print("="*100)
     for activation_name in activation_names:
-        print(f"\n【{activation_name}】")
+        print(f"\n[{activation_name}]")
         optim_results = []
         for optim_label, results in activation_results[activation_name].items():
             train_time = activation_training_times[activation_name][optim_labels.index(optim_label)]

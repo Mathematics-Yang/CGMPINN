@@ -898,7 +898,7 @@ def train_1D_wave_CGMPINN_with_activations():
         model_lbfgs = CGMPINN(
             input_dim, output_dim, hidden_dim, n_layers,
             activation=activation_fn, use_curriculum=True, gmm_kwargs=gmm_kwargs,
-            use_relobralo=False, relobralo_kwargs=relobralo_kwargs  # L-BFGS暂不启用ReLoBRaLo
+            use_relobralo=False, relobralo_kwargs=relobralo_kwargs  # ReLoBRaLo is not enabled for L-BFGS
         )
         loss_history_lbfgs = []
         start_time = time.time()
@@ -1030,7 +1030,7 @@ def train_1D_wave_CGMPINN_with_activations():
     print("Best performance for each activation function (sorted by L2 error - CGMPINN)")
     print("="*100)
     for activation_name in activation_names:
-        print(f"\n【{activation_name} - CGMPINN】")
+        print(f"\n[{activation_name} - CGMPINN]")
         optim_results = []
         for optim_label, results in activation_results[activation_name].items():
             train_time = activation_training_times[activation_name][optim_labels.index(optim_label)]

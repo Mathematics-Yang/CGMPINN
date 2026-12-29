@@ -375,7 +375,7 @@ def plot_solutions_by_activation_and_optimizer(
 
     for activation_name, results in activation_results.items():
         fig, axes = plt.subplots(3, 3, figsize=(20, 14))
-        fig.suptitle(f'Solution Comparison - Activation: {activation_name}', fontsize=24, y=0.99)  # 新增gPINN标识
+        fig.suptitle(f'Solution Comparison - Activation: {activation_name}', fontsize=24, y=0.99)  # gPINN figure title
 
         for idx, optim_label in enumerate(optim_labels):
             u_pred = results[optim_label]['u_pred']
@@ -635,7 +635,7 @@ def train_1D_heat_gPINN_with_activations_and_source_term():
     print("gPINN Best Performance of Each Activation Function (Sorted by Standard L2 Error)")
     print("="*120)
     for activation_name in activation_names:
-        print(f"\n【{activation_name}】")
+        print(f"\n[{activation_name}]")
         optim_results = []
         for optim_label, results in activation_results[activation_name].items():
             train_time = activation_training_times[activation_name][optim_labels.index(optim_label)]

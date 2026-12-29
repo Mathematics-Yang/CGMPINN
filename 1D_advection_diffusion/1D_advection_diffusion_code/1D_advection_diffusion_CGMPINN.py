@@ -865,7 +865,7 @@ def train_1D_advection_diffusion_CGMPINN():
     print("Advection-Diffusion Equation - Best Performance by Optimizer (Sorted by L2 Error)")
     print("="*130)
     for activation_name in activation_names:
-        print(f"\n【{activation_name} - GMM Curriculum Learning + ReLoBRaLo Adaptive Weights】")
+        print(f"\n[{activation_name} - GMM Curriculum Learning + ReLoBRaLo Adaptive Weights]")
         optim_results = []
         for optim_label, results in activation_results[activation_name].items():
             train_time = activation_training_times[activation_name][optim_labels.index(optim_label)]

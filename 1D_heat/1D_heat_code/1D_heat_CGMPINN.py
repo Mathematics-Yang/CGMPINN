@@ -301,7 +301,7 @@ class CGMPINN(nn.Module):
         return f
 
     def pde_loss(self, x: torch.Tensor, t: torch.Tensor) -> torch.Tensor:
-        """PDE 损失：u_t - u_xx - f(x,t) = 0"""
+        """PDE loss: u_t - u_xx - f(x,t) = 0"""
         u_t, u_xx = self.compute_gradients(x, t)
         f = self.source_term(x, t)
         pde_residual = u_t - u_xx - f
@@ -891,7 +891,7 @@ def train_1D_heat_CGMPINN_with_activations_and_source_term():
     print("Best performances of each activation function (GMM Curriculum Learning + ReLoBRaLo Adaptive Weights) sorted by Standard L2 Error")
     print("="*130)
     for activation_name in activation_names:
-        print(f"\n【{activation_name} - GMM Curriculum Learning + ReLoBRaLo Adaptive Weights】")
+        print(f"\n[{activation_name} - GMM Curriculum Learning + ReLoBRaLo Adaptive Weights]")
         optim_results = []
         for optim_label, results in activation_results[activation_name].items():
             train_time = activation_training_times[activation_name][optim_labels.index(optim_label)]

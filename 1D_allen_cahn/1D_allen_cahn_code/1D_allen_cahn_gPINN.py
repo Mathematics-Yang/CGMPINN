@@ -679,7 +679,7 @@ def train_1D_allen_cahn_gPINN():
     print("Best performance for each optimizer (sorted by standard L2 error)")
     print("="*120)
     for activation_name in activation_names:
-        print(f"\n【{activation_name}】")
+        print(f"\n[{activation_name}]")
         optim_results = []
         for optim_label, results in activation_results[activation_name].items():
             train_time = activation_training_times[activation_name][optim_labels.index(optim_label)]

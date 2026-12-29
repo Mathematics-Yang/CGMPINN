@@ -303,7 +303,7 @@ class CGMPINN(nn.Module):
         return f
 
     def pde_loss(self, x: torch.Tensor, t: torch.Tensor) -> torch.Tensor:
-        """PDE 损失：u_t - u_xx - f(x,t) = 0"""
+        """PDE loss: u_t - u_xx - f(x,t) = 0"""
         u_t, u_xx = self.compute_gradients(x, t)
         f = self.source_term(x, t)
         pde_residual = u_t - u_xx - f

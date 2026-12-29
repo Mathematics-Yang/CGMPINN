@@ -811,7 +811,7 @@ def train_1D_poisson_CGMPINN_with_activations_and_source_term():
     print("Best performances of each activation (GMM + Curriculum Learning + ReLoBRaLo) sorted by Standard L2 Error (Poisson Equation)")
     print("="*110)
     for activation_name in activation_names:
-        print(f"\n【{activation_name} - GMM + Curriculum Learning + ReLoBRaLo adaptive weights】")
+        print(f"\n[{activation_name} - GMM + Curriculum Learning + ReLoBRaLo adaptive weights]")
         optim_results = []
         for optim_label, results in activation_results[activation_name].items():
             train_time = activation_training_times[activation_name][optim_labels.index(optim_label)]
